@@ -237,6 +237,7 @@ h1.h1-lead{font-size:24px;line-height:1.3;margin:4px 0 3px}
 .fact-s{font-size:12.5px;color:var(--muted);margin-top:1px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .pill{font-size:11px;font-weight:700;padding:2px 7px;border-radius:5px;letter-spacing:0;white-space:nowrap}
 .pill.ok{background:var(--ok-soft);color:var(--ok)} .pill.warn{background:var(--accent-soft);color:var(--accent)} .pill.off{background:var(--surface-3);color:var(--muted)} .pill.blue{background:var(--blue-soft);color:var(--blue)}
+.fact-s.pick{display:flex;gap:14px;margin-top:6px} .fact-s.pick .link{color:var(--accent);white-space:nowrap} .fact-s.pick .link:disabled{opacity:.45}
 .path{display:flex;align-items:center;gap:8px;margin-top:7px}
 .path code{flex:1;min-width:0;font-family:"Cascadia Mono",Consolas,monospace;font-size:12px;color:var(--text-2);background:var(--bg-2);padding:7px 10px;border-radius:7px;box-shadow:inset 0 0 0 1px var(--line);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .path button{font-size:12px;font-weight:700;color:var(--accent);padding:0 6px;height:30px;white-space:nowrap}
@@ -1213,6 +1214,17 @@ async function pcCheck(id) {
   delete S.qprog[id];
   if (S.view === id) render();
 }
+async function pcPickFolder(id) {
+  const g = byId(id); if (!g || S.qbusy || S.busy) return;
+  const q = S.q[id] || {};
+  try { if (await host("pc.pickFolder", { engine: g.install.engine, name: g.name, start: q.gameRoot || q.customRoot || null })) { toast("게임 폴더를 바꿨습니다.", "ok"); await pcCheck(id); await refreshStatus(); render(); } }
+  catch (e) { toast(e.message || "폴더를 지정하지 못했습니다.", "err"); }
+}
+async function pcResetFolder(id) {
+  const g = byId(id); if (!g || S.qbusy || S.busy) return;
+  try { await host("pc.resetFolder", { engine: g.install.engine }); await pcCheck(id); await refreshStatus(); render(); }
+  catch (e) { toast(e.message, "err"); }
+}
 on("pc-progress", d => { S.qprog[d.id] = d; if (S.view === d.id) patchDetail(); });
 
 async function pcRun(id, action) {
@@ -1265,9 +1277,12 @@ function pcView(g) {
     : exeBusy ? `<span class="dot warn pulse"></span><b>설치기 창에서 Quest판 설치를 진행해 주세요.</b>`
     : `<span class="dot ${q.tone === "good" ? "" : q.tone === "warning" ? "warn" : "off"} ${q.checking ? "pulse" : ""}"></span>${esc(msg || "게임 파일을 확인하는 중입니다.")}`;
   const root = q.gameRoot;
+  // 게임 폴더 직접 지정: 자동으로 못 찾았거나 다른 곳에 설치한 게임을 쓸 때
+  const lock = S.qbusy || S.busy || q.checking ? "disabled" : "";
+  const pick = `<button class="link" onclick="pcPickFolder('${g.id}')" ${lock}>${root ? "폴더 변경" : "폴더 지정"}</button>${q.customRoot ? `<button class="link" onclick="pcResetFolder('${g.id}')" ${lock}>자동으로 찾기</button>` : ""}`;
   const third = root
-    ? `<div class="fact-l">게임 폴더 <span class="pill ok">이 PC에 있음</span></div><div class="path"><code title="${esc(root)}">${esc(root)}</code><button onclick="host('pc.openFolder',{path:${esc(JSON.stringify(root))}})">열기</button></div>`
-    : `<div class="fact-l">게임 <span class="pill off">${q.checking ? "확인 중" : "못 찾음"}</span></div><div class="fact-v" style="font-size:16px">${esc(g.store || "-")}</div><div class="fact-s">${g.steamAppId ? `<button class="link" onclick="openUrl('https://store.steampowered.com/app/${esc(g.steamAppId)}')">Steam 상점 페이지 ${ICON.ext}</button>` : "-"}</div>`;
+    ? `<div class="fact-l">게임 폴더 <span class="pill ok">${q.customRoot ? "직접 지정함" : "이 PC에 있음"}</span></div><div class="path"><code title="${esc(root)}">${esc(root)}</code><button onclick="host('pc.openFolder',{path:${esc(JSON.stringify(root))}})">열기</button></div><div class="fact-s pick">${pick}</div>`
+    : `<div class="fact-l">게임 <span class="pill off">${q.checking ? "확인 중" : "못 찾음"}</span></div><div class="fact-v" style="font-size:16px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis" title="${esc(q.customRoot || "")}">${esc(q.customRoot || g.store || "-")}</div><div class="fact-s pick">${pick}${g.steamAppId ? `<button class="link" onclick="openUrl('https://store.steampowered.com/app/${esc(g.steamAppId)}')">Steam 상점 페이지 ${ICON.ext}</button>` : ""}</div>`;
   const ver = q.current && /^v/.test(q.current) ? q.current : "—";
   const fact1 = `<div class="fact-l">한글패치 <span class="pill ${tone}">${esc(q.checking ? "확인 중" : q.tag || "-")}</span></div>
     <div class="fact-v num">${esc(q.packageReady === false && statOne(g).inst ? "v" + statOne(g).inst : ver)}</div>

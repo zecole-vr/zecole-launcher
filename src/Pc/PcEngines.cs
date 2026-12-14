@@ -456,6 +456,30 @@ namespace Zecole.Launcher.Pc
         public override string PackageVersion => Str(Json(Path.Combine(Pkg, @"Korean.MenuTest\mod.json")), "Version");
         public bool VrInstalled => File.Exists(Path.Combine(Root, "Titanfall2VRLauncher.exe")) && Directory.Exists(Profile);
 
+        /// <summary>
+        /// 공식 VR 모드 설치기와 같은 실행 방법. 인자 목록은 VR 모드의 TF2VR\tools\launch.json 을 그대로 읽음.
+        /// (Titanfall2VRLauncher.exe 만 열면 프로필이 TF2VR 이 아니라 R2Northstar 로 잡혀 Northstar.dll 오류가 남)
+        /// </summary>
+        public static ProcessStartInfo LaunchInfo(string root)
+        {
+            string profile = Path.Combine(root, "TF2VR"), launcher = Path.Combine(root, "Titanfall2VRLauncher.exe");
+            string monitor = Path.Combine(profile, @"tools\crash_monitor.exe"), config = Path.Combine(profile, @"tools\launch.json");
+            foreach (var f in new[] { launcher, Path.Combine(profile, "Northstar.dll"), Path.Combine(profile, @"plugins\Titanfall2VR.dll"), monitor, config })
+                if (!File.Exists(f)) throw new PatchError("VR 모드 파일이 없습니다. 공식 VR 모드 설치기에서 설치 상태를 확인해 주세요: " + Path.GetFileName(f));
+            string Quote(string s) => Regex.IsMatch(s, "[\\s\"]") ? "\"" + Regex.Replace(Regex.Replace(s, "(\\\\*)\"", "$1$1\\\""), "(\\\\+)$", "$1$1") + "\"" : s;
+            var settings = Json(config);
+            var args = new List<string> { profile, launcher };
+            foreach (var key in new[] { "arguments", "vrArguments" })
+                foreach (var a in (settings.TryGetValue(key, out var v) ? v as object[] : null) ?? throw new PatchError("VR 모드의 실행 설정이 바뀌었습니다. 공식 VR 모드 설치기에서 게임을 실행해 주세요."))
+                    args.Add((a as string ?? "").Replace("{profile}", "TF2VR").Replace("{width}", "1280").Replace("{height}", "720").Replace("{sound}", "1"));
+            if (args.Skip(2).Any(a => a.Length == 0 || a.Contains("{") || a.Contains("}"))) throw new PatchError("VR 모드의 실행 설정이 바뀌었습니다. 공식 VR 모드 설치기에서 게임을 실행해 주세요.");
+            var info = new ProcessStartInfo(monitor, string.Join(" ", args.Select(Quote))) { WorkingDirectory = root, UseShellExecute = false };
+            foreach (var k in info.EnvironmentVariables.Keys.Cast<string>().ToList())
+                if (k.StartsWith("TF2VR_", StringComparison.OrdinalIgnoreCase) || new[] { "VR_PATHREG_OVERRIDE", "VR_CONFIG_PATH", "VR_LOG_PATH", "XR_RUNTIME_JSON" }.Contains(k, StringComparer.OrdinalIgnoreCase)) info.EnvironmentVariables.Remove(k);
+            info.EnvironmentVariables["TF2VR_OPENXR"] = "1";
+            return info;
+        }
+
         public override Dictionary<string, object> Inspect()
         {
             if (!VrInstalled) return State("other", null, false, "타이탄폴 2 VR 모드를 먼저 설치해 주세요. (CircuitLord VR 모드 설치기)");
@@ -487,7 +511,7 @@ namespace Zecole.Launcher.Pc
             if (!replaceStartup) say("시작 안내 파일은 현재 VR 모드의 파일을 유지합니다.", 8);
             if (Directory.Exists(ModPath) && Str(Json(ModJson), "Name") != "Korean.MenuTest") throw new PatchError("설치 위치에 다른 모드가 있습니다.");
 
-            string stage = null; bool northstarKnown = false; Dictionary<string, object> sourceManifest = null;
+            string stage = null; bool northstarKnown = false, autoRefresh = false; Dictionary<string, object> sourceManifest = null;
             var skipped = new List<string>();
             if (install)
             {
@@ -500,6 +524,8 @@ namespace Zecole.Launcher.Pc
                 Directory.CreateDirectory(stage);
                 var integ = Json(Path.Combine(Pkg, "integration-baseline.json"));
                 var cockpitBase = Obj(integ, "cockpit") ?? new Dictionary<string, object>();
+                // 게임을 켤 때마다 플러그인이 번역을 현재 VR 모드에 맞춰 다시 만드는 패치(v0.2.30~)는 모르는 Northstar 버전에도 설치
+                autoRefresh = integ.TryGetValue("autoRefresh", out var ar) && ar is bool arb && arb;
                 northstarKnown = Matches(Path.Combine(Profile, "Northstar.dll"), Str(integ, "Northstar.dll"));
                 var vrDll = Path.Combine(Profile, @"plugins\Titanfall2VR.dll");
                 bool vrKnown = Matches(vrDll, Str(integ, "plugins/Titanfall2VR.dll"));
@@ -522,10 +548,10 @@ namespace Zecole.Launcher.Pc
                         var upRel = rel.Substring(4);
                         var upstream = Path.Combine(Cockpit, upRel.Replace('/', '\\'));
                         var baseHash = Str(cockpitBase, upRel);
-                        bool keep = northstarKnown;
+                        bool keep = northstarKnown || autoRefresh;
                         if (cockpitBase.ContainsKey(upRel)) keep = keep && Matches(upstream, baseHash);
                         else if (File.Exists(upstream)) keep = false;
-                        if (!keep && northstarKnown && variantsAll != null && variantsAll.TryGetValue(upRel, out var vlist) && vlist is object[] variants)
+                        if (!keep && (northstarKnown || autoRefresh) && variantsAll != null && variantsAll.TryGetValue(upRel, out var vlist) && vlist is object[] variants)
                             foreach (Dictionary<string, object> variant in variants)
                                 if (Matches(upstream, Str(variant, "sha256"))) { copySource = Inside(Pkg, Str(variant, "source")); keep = true; break; }
                         if (menuFiles.Contains(upRel)) keep = keep && menuKnown;
@@ -535,7 +561,7 @@ namespace Zecole.Launcher.Pc
                     Directory.CreateDirectory(Path.GetDirectoryName(dest));
                     File.Copy(copySource, dest);
                 }
-                if (northstarKnown) File.Copy(Path.Combine(Pkg, "Korean.CaptionLayout.dll"), Path.Combine(stage, "Korean.CaptionLayout.dll"));
+                if (northstarKnown || autoRefresh) File.Copy(Path.Combine(Pkg, "Korean.CaptionLayout.dll"), Path.Combine(stage, "Korean.CaptionLayout.dll"));
                 say("변경된 원본으로 인해 제외한 번역 파일: " + skipped.Count, 45);
             }
 
@@ -561,7 +587,7 @@ namespace Zecole.Launcher.Pc
                 {
                     Directory.CreateDirectory(Path.GetDirectoryName(PluginPath));
                     Directory.Move(Path.Combine(stage, "Korean.MenuTest"), ModPath); newMod = true;
-                    if (northstarKnown) { File.Move(Path.Combine(stage, "Korean.CaptionLayout.dll"), PluginPath); newPlugin = true; }
+                    if (northstarKnown || autoRefresh) { File.Move(Path.Combine(stage, "Korean.CaptionLayout.dll"), PluginPath); newPlugin = true; }
                     if (File.Exists(enabledPath))
                     {
                         var enabled = Json(enabledPath);
@@ -590,7 +616,7 @@ namespace Zecole.Launcher.Pc
             }
             if (stage != null) try { Directory.Delete(stage, true); } catch { }
             return install
-                ? "설치 완료 · 게임 설정 → 사운드에서 자막을 켜 주세요." + (skipped.Count > 0 ? $" (VR 모드 버전 차이로 번역 파일 {skipped.Count}개는 원래 파일을 유지)" : "")
+                ? "설치 완료 · 게임 설정 → 사운드에서 자막을 켜 주세요." + (skipped.Count > 0 && autoRefresh ? " 번역 파일 일부는 게임을 켤 때 현재 VR 모드에 맞춰 자동으로 만들어집니다." : skipped.Count > 0 ? $" (VR 모드 버전 차이로 번역 파일 {skipped.Count}개는 원래 파일을 유지)" : "")
                 : "한글패치를 제거했습니다. 확인 가능한 시작 안내만 원본으로 복구했습니다.";
         }
     }
@@ -599,6 +625,13 @@ namespace Zecole.Launcher.Pc
     internal static class GameLocator
     {
         public static string Find(string engine, string appid)
+        {
+            // 사용자가 직접 지정한 폴더가 우선. 없어졌다면 다른 폴더를 몰래 쓰지 않고 '못 찾음'으로 알림
+            var custom = GameFolders.Get(engine);
+            return custom == null ? Auto(engine, appid) : GameFolders.IsGame(engine, custom) ? custom : null;
+        }
+
+        private static string Auto(string engine, string appid)
         {
             if (engine == "pc-tf2vr")
             {
@@ -618,7 +651,7 @@ namespace Zecole.Launcher.Pc
         }
 
         /// <summary>끝의 \ 제거 (명령줄 인자에서 따옴표가 깨지지 않게) · 실제 대소문자로</summary>
-        private static string Norm(string p)
+        internal static string Norm(string p)
         {
             p = Path.GetFullPath(p).TrimEnd('\\');
             try

@@ -84,7 +84,14 @@ namespace Zecole.Launcher.Pc
             if (root == null)
             {
                 var s = St("게임을 찾지 못했어요", "게임 없음", "neutral", "이 PC에서 게임 설치 폴더를 찾지 못했습니다. 게임을 설치한 뒤 다시 확인해 주세요.");
-                s["gameFound"] = false; return s;
+                s["gameFound"] = false;
+                if (GameFolders.Get(r.Engine) is string lost)
+                {
+                    s["customRoot"] = lost;
+                    s["message"] = "직접 지정한 게임 폴더를 찾을 수 없습니다. 폴더를 다시 지정하거나 '자동으로 찾기'를 눌러 주세요.";
+                }
+                else s["message"] = "이 PC에서 게임 설치 폴더를 찾지 못했습니다. 게임이 설치돼 있다면 '폴더 지정'으로 직접 골라 주세요.";
+                return s;
             }
             var pkg = ReadyPackage(r);
             Dictionary<string, object> st;
@@ -115,7 +122,7 @@ namespace Zecole.Launcher.Pc
                 if (st["message"] == null) st["message"] = NeedsAdmin(eng) ? "게임이 Program Files 아래에 있어 설치할 때 Windows 관리자 권한 확인이 한 번 뜹니다." : "설치 전 게임을 완전히 종료해 주세요.";
                 WriteStatus(r, state, ver);
             }
-            st["gameFound"] = true; st["gameRoot"] = root;
+            st["gameFound"] = true; st["gameRoot"] = root; st["customRoot"] = GameFolders.Get(r.Engine);
             return st;
         }
 

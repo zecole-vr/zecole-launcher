@@ -131,12 +131,23 @@ namespace Zecole.Launcher
                 case "pc.state": return await _pc.StateAsync(a);
                 case "pc.run": return await _pc.RunAsync(a);
                 case "pc.launch":
-                    // 타이탄폴 2 VR: VR 모드 실행기로 게임 시작 (관리자 권한 없이)
+                    // 타이탄폴 2 VR: 공식 VR 모드 설치기와 같은 방식으로 게임 시작 (관리자 권한 없이)
                     var tf = Pc.GameLocator.Find("pc-tf2vr", S(a, "appid") is string ap && System.Text.RegularExpressions.Regex.IsMatch(ap, @"^\d{1,10}$") ? ap : null);
-                    var vr = tf == null ? null : System.IO.Path.Combine(tf, "Titanfall2VRLauncher.exe");
-                    if (vr == null || !System.IO.File.Exists(vr)) throw new InvalidOperationException("VR 모드 실행기를 찾지 못했습니다.");
-                    System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(vr) { UseShellExecute = true, WorkingDirectory = tf });
+                    if (tf == null) throw new InvalidOperationException("게임 설치 폴더를 찾지 못했습니다.");
+                    if (Pc.PcPatch.Create("pc-tf2vr", tf, null).Running()) throw new InvalidOperationException("게임이 이미 실행 중입니다. 게임이나 오류 창이 열려 있으면 닫고 다시 눌러 주세요.");
+                    System.Diagnostics.Process.Start(Pc.Tf2Vr.LaunchInfo(tf));
                     return null;
+                case "pc.pickFolder":
+                case "pc.resetFolder":
+                    var eng = S(a, "engine");
+                    if (eng == null || !System.Text.RegularExpressions.Regex.IsMatch(eng, "^pc-[a-z0-9-]+$")) throw new ArgumentException("engine");
+                    if (_pc.Busy) throw new InvalidOperationException("설치나 복구가 끝난 뒤 바꿔 주세요.");
+                    if (cmd == "pc.resetFolder") { Pc.GameFolders.Set(eng, null); return true; }
+                    await Task.Yield();   // 화면(WebView2) 알림 처리가 끝난 뒤에 창을 띄움
+                    var picked = Pc.FolderPicker.Show(_form.Handle, (S(a, "name") ?? "게임") + " 설치 폴더를 골라 주세요", S(a, "start"));
+                    if (picked == null) return false;
+                    if (_pc.Busy) throw new InvalidOperationException("설치나 복구가 끝난 뒤 바꿔 주세요.");
+                    Pc.GameFolders.Set(eng, Pc.GameFolders.Resolve(eng, picked)); return true;
                 case "pc.openFolder":
                     var gp = S(a, "path");
                     if (gp == null || !System.IO.Directory.Exists(gp)) throw new ArgumentException("path");
