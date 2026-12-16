@@ -85,11 +85,42 @@ namespace Zecole.Launcher.Quest
             Say("세이브와 설정을 PC에 백업합니다…");
             var folder = Path.Combine(Work, "saves-" + DateTime.Now.ToString("yyyyMMdd-HHmmss") + "-" + Guid.NewGuid().ToString("N").Substring(0, 4));
             Directory.CreateDirectory(folder);
-            _adb.Run(new[] { "pull", dir, Path.Combine(folder, "Saved") }, _adb.BulkTimeout(300));
-            if (!Directory.Exists(Path.Combine(folder, "Saved"))) throw new PatchError("세이브 백업을 확인하지 못해 설치를 중단했습니다.");
+            var saved = Path.Combine(folder, "Saved");
+            try
+            {
+                // adb(34·36 확인)는 PC 경로에 한글 등 ASCII 밖 글자가 있으면 폴더째 받기에 실패함 (예: 한글 Windows 사용자 이름).
+                // 그런 경로면 폴더는 런처가 만들고 파일을 하나씩 받음 (파일 하나 받기는 한글 경로에서도 됨).
+                if (Path.GetFullPath(saved).Any(c => c > 127)) PullTreeByFile(dir, saved);
+                else _adb.Run(new[] { "pull", dir, saved }, _adb.BulkTimeout(300));
+            }
+            catch (PatchError ex) when (ex.Message.StartsWith("ADB 작업 실패"))
+            {
+                Log.Info("세이브 백업 실패: " + ex.Message);
+                throw new PatchError("세이브와 설정을 PC에 백업하지 못해 설치를 중단했습니다. Quest 연결을 확인한 뒤 다시 시도해 주세요. 게임 파일은 바꾸지 않았습니다.");
+            }
+            if (!Directory.Exists(saved)) throw new PatchError("세이브 백업을 확인하지 못해 설치를 중단했습니다.");
             // 오래된 세이브 백업은 최근 5개만 남김 (각각 1MB 미만)
             foreach (var old in Directory.GetDirectories(Work, "saves-*").OrderByDescending(x => x, StringComparer.Ordinal).Skip(5))
                 try { Directory.Delete(old, true); } catch { }
+        }
+
+        /// <summary>기기 폴더를 파일 하나씩 받아 같은 구조로 저장 (폴더는 런처가 만듦, 빈 폴더도 유지)</summary>
+        private void PullTreeByFile(string remote, string local)
+        {
+            var root = remote.TrimEnd('/');
+            Func<string, List<string>> list = type => _adb.Shell(_adb.BulkTimeout(60), true, "find", root, "-type", type).output
+                .Split('\n').Select(x => x.TrimEnd('\r')).Where(x => x.StartsWith(root + "/")).Select(x => x.Substring(root.Length + 1)).ToList();
+            Directory.CreateDirectory(local);
+            foreach (var d in list("d")) Directory.CreateDirectory(Path.Combine(local, d.Replace('/', Path.DirectorySeparatorChar)));
+            var files = list("f");
+            foreach (var f in files)
+            {
+                var target = Path.Combine(local, f.Replace('/', Path.DirectorySeparatorChar));
+                Directory.CreateDirectory(Path.GetDirectoryName(target));
+                _adb.Run(new[] { "pull", root + "/" + f, target }, _adb.BulkTimeout(60));
+                if (!File.Exists(target)) throw new PatchError("세이브 백업을 확인하지 못해 설치를 중단했습니다.");
+            }
+            Log.Info($"세이브 백업을 파일 단위로 받음: {files.Count}개");
         }
 
         public bool GameRunning() => _adb.Shell(180, false, "pidof", _p.S("package")).output.Trim().Length > 0;
@@ -266,12 +297,24 @@ namespace Zecole.Launcher.Quest
                 if (Hash.File(local) != expected) throw new PatchError("기존 PC 원본 백업이 다릅니다. 덮어쓰지 않습니다.");
                 return;
             }
+            // 받을 폴더를 먼저 만듦. adb pull 은 없는 폴더를 만들지 않아, 예전 설치기를 쓴 적 없는 PC(ITR2 originals/ 등)에서 실패했음
+            try { Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(local))); }
+            catch (Exception ex) { Log.Info("PC 원본 백업 폴더 생성 실패: " + ex.Message); throw new PatchError("PC에 원본 백업 폴더를 만들지 못했습니다. 보안 프로그램이나 폴더 권한을 확인한 뒤 다시 시도해 주세요."); }
             var tmp = local + ".pull-" + Guid.NewGuid().ToString("N").Substring(0, 12);
             try
             {
                 long total = _p.SourceBytes;
-                using (Poll(() => { try { var n = new FileInfo(tmp).Exists ? new FileInfo(tmp).Length : 0; Say($"Quest에서 원본 백업을 PC로 복사 중 · {n * 100 / total}%", n * 100.0 / total); } catch { } }))
-                    _adb.Run(new[] { "pull", remote, tmp }, _adb.BulkTimeout(900));
+                try
+                {
+                    using (Poll(() => { try { var n = new FileInfo(tmp).Exists ? new FileInfo(tmp).Length : 0; Say($"Quest에서 원본 백업을 PC로 복사 중 · {n * 100 / total}%", n * 100.0 / total); } catch { } }))
+                        _adb.Run(new[] { "pull", remote, tmp }, _adb.BulkTimeout(900));
+                }
+                catch (PatchError ex) when (ex.Message.StartsWith("ADB 작업 실패"))
+                {
+                    // adb 영어 오류는 기록에만 남기고, 화면에는 한국어 안내를 보여 줌
+                    Log.Info("PC 원본 복사 실패: " + ex.Message);
+                    throw new PatchError("Quest의 원본 게임 파일을 PC로 복사하지 못했습니다. Quest 연결과 PC 여유 공간을 확인한 뒤 다시 시도해 주세요. 게임 파일은 바꾸지 않았습니다.");
+                }
                 Say("PC 원본 백업 검증 중…");
                 if (Hash.File(tmp) != expected) throw new PatchError("내려받은 원본 백업의 체크섬이 다릅니다.");
                 File.Move(tmp, local);
