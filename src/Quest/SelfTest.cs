@@ -38,12 +38,50 @@ namespace Zecole.Launcher
                 result["outputSha256"] = Quest.Hash.File(output);
                 result["expectedSha256"] = pkg.S("target_sha256");
                 result["match"] = (string)result["outputSha256"] == pkg.S("target_sha256");
+                // 형식 3: 여섯 번째 인자로 원본 문구 파일을 주면 그 결과도 확인
+                if (pkg.Extra != null && args.Length > 5)
+                    result["extraMatch"] = Quest.Hash.Bytes(Quest.QuestEngine.BuildExtra(pkg, File.ReadAllBytes(args[5]))) == pkg.ES("target_sha256");
                 result["ok"] = true;
             }
             catch (Exception ex) { result["ok"] = false; result["error"] = ex.ToString(); }
             result["seconds"] = sw.Elapsed.TotalSeconds;
             result["log"] = log.ToString();
             File.WriteAllText(args[4], Bridge.Json.Serialize(result), Encoding.UTF8);
+        }
+
+        /// <summary>
+        /// 실제 Quest 시험: 공개 전 패치 묶음으로 상태 확인 → 설치·복구를 차례로 실행 (화면과 같은 엔진을 씀).
+        /// ZECOLE_Launcher.exe --quest-device-selftest &lt;묶음.zpkg&gt; &lt;adb.exe&gt; &lt;기기 주소&gt; &lt;보관 폴더&gt; &lt;결과.json&gt; [동작 순서]
+        /// </summary>
+        public static void QuestDevice(string[] args)
+        {
+            var steps = new List<object>(); var result = new Dictionary<string, object> { ["steps"] = steps };
+            void Save() => File.WriteAllText(args[5], Bridge.Json.Serialize(result), new UTF8Encoding(false));
+            var work = Path.Combine(Path.GetTempPath(), "zecole-selftest-" + Guid.NewGuid().ToString("N").Substring(0, 8));
+            try
+            {
+                Directory.CreateDirectory(Path.Combine(work, "data"));
+                Quest.QuestPackage.ExtractZip(args[1], work);
+                var pkg = Quest.QuestPackage.Load(work);
+                var adb = new Quest.Adb(args[2], args[3]);
+                adb.DeviceId = adb.Shell("getprop", "ro.serialno").output.Trim();
+                var last = "";
+                var eng = new Quest.QuestEngine(pkg, adb, args[4], (m, p) => last = m);
+                void State(string label) => steps.Add(new Dictionary<string, object> { ["step"] = label, ["obb"] = adb.Hash(pkg.Main, true), ["obbTarget"] = pkg.S("target_sha256"), ["obbSource"] = pkg.S("source_sha256"), ["extra"] = eng.ExtraState() });
+                State("시작"); Save();
+                foreach (var action in (args.Length > 6 ? args[6] : "install,install,restore,install").Split(','))
+                {
+                    var t = Stopwatch.StartNew(); string error = null;
+                    try { using (Quest.QuestEngine.Lock(eng.Work)) eng.Transact(action); } catch (Exception ex) { error = ex.ToString(); }
+                    steps.Add(new Dictionary<string, object> { ["step"] = action, ["ok"] = error == null, ["error"] = error, ["last"] = last, ["sec"] = t.Elapsed.TotalSeconds });
+                    State("확인: " + action); Save();
+                    if (error != null) break;
+                }
+                result["ok"] = true;
+            }
+            catch (Exception ex) { result["ok"] = false; result["error"] = ex.ToString(); }
+            finally { try { Directory.Delete(work, true); } catch { } }
+            Save();
         }
 
         /// <summary>
@@ -93,6 +131,12 @@ namespace Zecole.Launcher
                 Inspect("start");
                 foreach (var step in (args.Length > 5 ? args[5] : "restore,install,install").Split(','))
                 {
+                    if (eng is Pc.IronRebellionSteam iron)
+                    {
+                        var ik = System.Text.RegularExpressions.Regex.Match(step, "@(fail|kill)([0-9]+)$");
+                        iron.FailAfter = ik.Success && ik.Groups[1].Value == "fail" ? int.Parse(ik.Groups[2].Value) : 0;
+                        iron.InterruptAfter = ik.Success && ik.Groups[1].Value == "kill" ? int.Parse(ik.Groups[2].Value) : 0;
+                    }
                     // 동작@failN = N번째 파일 적용 뒤 실패, 동작@killN = N번째 파일 적용 뒤 강제 종료(86) — CONVRGENCE 시험용
                     var action = step.Split('@')[0];
                     if (conv != null)

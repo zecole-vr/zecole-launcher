@@ -12,6 +12,7 @@ namespace Zecole.Launcher.Quest
     /// <summary>
     /// Quest 한글패치 데이터 (format 2): manifest.json + data/recipe.json + data/payload.bin
     ///
+    /// 형식 3 = 형식 2 + 압축된 항목 차분(zdiff) + 추가 파일 하나(manifest extra, recipe extra)
     /// 얻는 방법
     ///  1) 릴리스에 *.zpkg (위 세 파일을 담은 zip) 가 있으면 그것을 받음 (가벼움)
     ///  2) 없으면 기존 설치기 EXE 를 받아 그 안의 bundle/ 에서 세 파일만 꺼냄 (기존 릴리스 그대로 지원)
@@ -22,6 +23,9 @@ namespace Zecole.Launcher.Quest
         public string Dir;
         public Dictionary<string, object> M;      // manifest
         public List<object[]> Ops;                // recipe operations
+        public List<object[]> ExtraOps;           // 형식 3: 추가 파일 차분
+        public Dictionary<string, object> Extra => M.TryGetValue("extra", out var v) ? v as Dictionary<string, object> : null;
+        public string ES(string k) => Extra != null && Extra.TryGetValue(k, out var v) ? v as string : null;
         public string PayloadPath => Path.Combine(Dir, "data", "payload.bin");
 
         public static readonly string Root = Path.Combine(Program.DataDir, "packages");
@@ -37,7 +41,7 @@ namespace Zecole.Launcher.Quest
         /// </summary>
         public bool Legacy => Format == 1 && !M.ContainsKey("backup_suffix");
         /// <summary>PC 원본 백업 파일 이름 (기존 설치기와 같게)</summary>
-        public string PcOriginalName => Legacy ? Path.Combine("originals", S("main_name")) : Format == 1 ? "original.obb" : "original.hdog";
+        public string PcOriginalName => Legacy ? Path.Combine("originals", S("main_name")) : Format != 2 ? "original.obb" : "original.hdog";
         public long L(string k) => Convert.ToInt64(M[k]);
         public string ObbDir => "/sdcard/Android/obb/" + S("package");
         public string Main => ObbDir + "/" + S("main_name");
@@ -68,7 +72,7 @@ namespace Zecole.Launcher.Quest
             var mPath = Path.Combine(dir, "manifest.json");
             var m = Bridge.Json.DeserializeObject(File.ReadAllText(mPath, Encoding.UTF8)) as Dictionary<string, object>;
             int format = m == null ? 0 : Convert.ToInt32(m["format"]);
-            if (format != 1 && format != 2) throw new PatchError("지원하지 않는 배포 형식입니다.");
+            if (format < 1 || format > 3) throw new PatchError("지원하지 않는 배포 형식입니다. 런처를 최신 버전으로 업데이트해 주세요.");
             // 기기 경로에 쓰이는 이름은 단순한 파일 이름만 허용
             foreach (var k in new[] { "package", "main_name", "patch_name" })
                 if (m.TryGetValue(k, out var nv) && nv != null && !Regex.IsMatch(nv as string ?? "", @"^[A-Za-z0-9_][A-Za-z0-9_.-]*$"))
@@ -105,7 +109,7 @@ namespace Zecole.Launcher.Quest
                     total += l1;
                     continue;
                 }
-                if (op == null || (op.Length != 3 && op.Length != 7)) throw new PatchError("잘못된 변환 정보입니다.");
+                if (op == null || (op.Length != 3 && op.Length != 7 && !(format == 3 && op.Length == 8))) throw new PatchError("잘못된 변환 정보입니다.");
                 var kind = op[0] as string;
                 long offset = N(op[1]), length = N(op[2]);
                 if (offset < 0 || length <= 0) throw new PatchError("잘못된 변환 범위입니다.");
@@ -118,11 +122,35 @@ namespace Zecole.Launcher.Quest
                         oldOff + oldLen > sourceBytes || offset + patchLen > payloadSize || !Regex.IsMatch(op[6] as string ?? "", "^[a-f0-9]{64}$"))
                         throw new PatchError("잘못된 차분 범위입니다.");
                 }
+                else if (kind == "zdiff" && op.Length == 8)
+                {
+                    // 원본의 압축 항목(raw deflate)을 풀어 차분을 적용하고 zlib 1.2.13 레벨 9로 다시 압축
+                    long so = N(op[3]), sl = N(op[4]), rl = N(op[5]), pl = N(op[6]); const long Max = 64 * 1024 * 1024;
+                    if (so < 0 || sl <= 0 || rl <= 0 || pl < 32 || sl > Max || rl > Max || pl > Max || length > Max || so > sourceBytes - sl || offset > payloadSize - pl || !Regex.IsMatch(op[7] as string ?? "", "^[a-f0-9]{64}$"))
+                        throw new PatchError("잘못된 압축 차분 범위입니다.");
+                }
                 else throw new PatchError("지원하지 않는 변환 명령입니다.");
                 total += length;
             }
             if (total != targetBytes) throw new PatchError("예상 결과 크기가 다릅니다.");
-            return new QuestPackage { Dir = dir, M = m, Ops = ops };
+            var p = new QuestPackage { Dir = dir, M = m, Ops = ops };
+            if (p.Extra != null)
+            {
+                if (format != 3) throw new PatchError("지원하지 않는 배포 형식입니다.");
+                // 바꿀 수 있는 곳은 이 게임의 데이터 폴더 안으로 한정
+                var root = "/sdcard/Android/data/" + p.S("package") + "/files/";
+                foreach (var v in new[] { p.ES("path"), p.ES("apk_entry") })
+                    if (v == null || !Regex.IsMatch(v, @"^[A-Za-z0-9_./-]+$") || v.Contains("..")) throw new PatchError("추가 파일 경로가 올바르지 않습니다.");
+                if (!p.ES("path").StartsWith(root, StringComparison.Ordinal) || p.S("source_apk_sha256") == null) throw new PatchError("추가 파일 경로가 올바르지 않습니다.");
+                foreach (var k in new[] { "source_sha256", "target_sha256" })
+                    if (!Regex.IsMatch(p.ES(k) ?? "", "^[a-f0-9]{64}$")) throw new PatchError("추가 파일 해시가 없습니다.");
+                long sb = Convert.ToInt64(p.Extra["source_bytes"]);
+                p.ExtraOps = ((object[])recipe["extra"]).Select(o => (object[])o).ToList();
+                foreach (var op in p.ExtraOps)
+                    if (op.Length != 7 || op[0] as string != "bsdiff" || N(op[1]) < 0 || N(op[2]) <= 0 || N(op[2]) > 64 << 20 || N(op[3]) < 0 || N(op[4]) < 0 || N(op[3]) + N(op[4]) > sb || N(op[5]) < 32 || N(op[1]) + N(op[5]) > payloadSize || N(op[5]) > 64 << 20)
+                        throw new PatchError("추가 파일 차분 범위가 잘못되었습니다.");
+            }
+            return p;
         }
 
         private static long N(object o)

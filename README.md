@@ -8,8 +8,8 @@ VR 유튜브 크리에이터 **제콜(ZECOLE)**이 만든 한글패치와 VR 도
 
 | 구분 | 게임·도구 |
 |---|---|
-| PC VR (Steam) | BattleGroupVR2 · CONVRGENCE · Titanfall 2 VR · Gunman Contracts · A Fisherman's Tale |
-| Quest 단독 | H3VR2 · PAYDAY: Aces High · Into the Radius 2 · A Fisherman's Tale |
+| PC VR (Steam) | BattleGroupVR2 · CONVRGENCE · Titanfall 2 VR · Gunman Contracts · Iron Rebellion · A Fisherman's Tale |
+| Quest 단독 | H3VR2 · PAYDAY: Aces High · Into the Radius 2 · Iron Rebellion · A Fisherman's Tale |
 | VR 도구 | Meta VR Glasses FoV Tester |
 
 `github.com/zecole-vr`에 새 한글패치 릴리스가 올라오면 런처를 다시 받지 않아도 목록에 자동으로 나타납니다.
@@ -40,7 +40,7 @@ VR 유튜브 크리에이터 **제콜(ZECOLE)**이 만든 한글패치와 VR 도
 | 경로 | 내용 |
 |---|---|
 | `src/` | C# 본체 (net48 WinForms + WebView2). 다운로드·검증, 설치 상태 감지, Steam 감지, 자체 업데이트 |
-| `src/Quest/` | Quest 설치 엔진 (변환표 `quest-recipe-v1/v2`, ADB·무선 연결, FoV Tester) |
+| `src/Quest/` | Quest 설치 엔진 (변환표 `quest-recipe-v1/v2/v3`, ADB·무선 연결, FoV Tester) |
 | `src/Pc/` | PC VR 설치 엔진 (게임별 차분 적용, 원본 백업·복구) |
 | `ui/index.html` | 런처 화면 전체 |
 | `ui/catalog.json` | 기본 게임 정보·링크 (오프라인일 때도 이 값으로 표시) |

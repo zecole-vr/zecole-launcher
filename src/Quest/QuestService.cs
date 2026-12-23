@@ -167,8 +167,17 @@ namespace Zecole.Launcher.Quest
             bool originalReachable = current == srcHash || pcOk || original == srcHash || (current != srcHash && engine.LegacyOriginal(current) != null)
                 || engine.LegacyPcOriginals().Count > 0;   // 이전 설치기의 PC 원본 (해시는 사용 직전에 확인)
 
+            // 형식 3: 게임이 풀어 둔 문구 파일까지 함께 봐야 설치 상태를 알 수 있음
+            var extra = engine.ExtraState();
+            if (extra == "unknown")
+                return R(St("설치 상태 확인 필요", "게임의 문구 파일이 알 수 없는 상태입니다.", "확인 필요", "warning", "다른 수정본을 쓰고 있다면 자동으로 변경하지 않습니다."));
+            bool extraDone = extra == null || extra == "target", extraOriginal = extra == null || extra == "source" || extra == "missing";
+            bool complete = current == pkg.S("target_sha256") && extraDone;
+
             Dictionary<string, object> st;
-            if (current == srcHash)
+            if ((current == srcHash && !extraOriginal) || (current == pkg.S("target_sha256") && !extraDone))
+                st = St("일부만 적용됨", extra == "missing" ? "게임을 한 번 실행한 뒤 다시 설치해 주세요." : "설치를 누르면 나머지를 마저 적용합니다.", "설치 필요", "warning");
+            else if (current == srcHash)
                 st = St("미설치", $"게임 빌드 {m["version_code"]} · 원본 파일 확인 완료", "미설치", "neutral");
             else if (current == pkg.S("target_sha256"))
                 st = St("v" + m["release"], "기기 파일 확인 완료 · 최신 한글패치", "최신 버전", "good");
@@ -177,15 +186,16 @@ namespace Zecole.Launcher.Quest
                 var label = (string)pkg.Dict("compatible_previous")[current];
                 st = St(char.IsDigit(label[0]) ? "v" + label : label, "이 설치본으로 업데이트할 수 있습니다.", "업데이트 필요", "warning");
             }
-            st["installLabel"] = current == srcHash ? "한글패치 설치" : current == pkg.S("target_sha256") ? "설치 확인 / 재설치" : "한글패치 업데이트";
+            st["installLabel"] = complete ? "설치 확인 / 재설치" : current == srcHash || current == pkg.S("target_sha256") ? "한글패치 설치" : "한글패치 업데이트";
             var run = engine.GameRunning();
             // 원본을 구할 수 없으면: 같은 버전 확인만 가능, 업데이트·복구는 불가 (게임 재설치로 원본 복구)
             st["canInstall"] = !run && (originalReachable || current == pkg.S("target_sha256"));
-            st["canRestore"] = !run && current != srcHash && originalReachable;
-            st["installed"] = current == pkg.S("target_sha256");
+            st["canRestore"] = !run && (current != srcHash || !extraOriginal) && originalReachable;
+            st["installed"] = complete;
             st["pcOriginal"] = pcOk;
             st["message"] = run ? "게임을 완전히 종료한 뒤 다시 확인해 주세요."
                 : !originalReachable ? "이 PC에 원본 백업이 없어요. 원래 게임으로 되돌리려면 Meta 앱에서 게임을 삭제한 뒤 다시 설치해 주세요."
+                : extra == "missing" ? QuestEngine.ExtraMissing
                 : connMsg;
             // 정리는 PC 원본을 확인해야만 진행되므로, 원본을 구할 수 없으면 정리할 크기를 알리지 않음 (눌러도 항상 거부되는 버튼 방지)
             if (originalReachable) try

@@ -91,6 +91,7 @@ namespace Zecole.Launcher.Pc
                 case "pc-bg2": p = new OffsetDeltaPatch(); break;
                 case "pc-tf2vr": p = new Tf2Vr(); break;
                 case "pc-convrgence": p = new ConvrgenceSteam(); break;
+                case "pc-ironrebellion": p = new IronRebellionSteam(); break;
                 default: throw new PatchError("지원하지 않는 설치 엔진입니다: " + engine);
             }
             p.Root = root; p.Pkg = pkg;

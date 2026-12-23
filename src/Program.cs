@@ -36,6 +36,7 @@ namespace Zecole.Launcher
             AppDomain.CurrentDomain.AssemblyResolve += ResolveEmbedded;
 
             if (args.Length > 0 && args[0] == "--quest-selftest") { SelfTest.QuestBuild(args); return; }
+            if (args.Length > 5 && args[0] == "--quest-device-selftest") { SelfTest.QuestDevice(args); return; }
             if (args.Length > 4 && args[0] == "--pc-selftest") { SelfTest.PcEngine(args); return; }
             // 관리자 권한으로 실행된 작업 하나 (PC 게임 폴더 쓰기) — 창 없이 처리하고 종료
             if (args.Length > 1 && args[0] == "--pc-task") { Environment.ExitCode = Pc.PcTask.Run(args[1]); return; }

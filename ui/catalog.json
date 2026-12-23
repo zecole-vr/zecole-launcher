@@ -108,6 +108,40 @@
         "게임이 업데이트되면 해당 빌드용 새 패치가 나올 때까지 기다려 주세요."
       ]
     },
+    "IronRebellion-KoreanPatch": {
+      "id": "ironrebellion", "kind": "patch", "order": 27,
+      "name": "Iron Rebellion", "sub": "아이언 리벨리온",
+      "platforms": ["pcvr", "quest"], "store": "Steam · Meta Quest Store", "steamAppId": "1192900",
+      "install": { "mode": "engine", "engine": "pc-ironrebellion", "asset": "^IronRebellion_Steam_v[\\d.]+\\.zpkg$" },
+      "stateDir": "IronRebellion",
+      "variantLabel": "Steam · PC VR",
+      "variants": [
+        {
+          "id": "ironrebellion-quest", "variantLabel": "Meta Quest",
+          "platforms": ["quest"], "store": "Meta Quest Store",
+          "pkgKey": "IronRebellion-KoreanPatch.quest", "stateDir": null,
+          "install": { "mode": "engine", "engine": "quest-recipe-v3", "storage": "IronRebellion/Quest", "asset": "^IronRebellion_Quest_v[\\d.]+\\.zpkg$" },
+          "detect": [{ "path": "IronRebellion/Quest/*/*/installation.json", "version": "patch_version", "state": "state", "ok": "installed" }],
+          "dep": { "label": "게임 버전", "value": "1.1723", "note": "빌드 11723 · Quest 3 / 3S" },
+          "tips": [
+            "설치 전에 게임을 <b>한 번 실행해 첫 화면까지</b> 들어간 뒤 완전히 종료하세요. 처음 실행할 때 생기는 문구 파일이 필요합니다.",
+            "한글패치 전에 시작한 캠페인은 무기 · 메카 이름이 영어로 남습니다. <b>새 캠페인</b>을 시작하면 한글로 나옵니다.",
+            "<b>온라인 대전에서는 아직 시험하지 않았습니다.</b> 걱정되면 대전 전에 원본 복구를 해 주세요.",
+            "게임이 업데이트되면 그 버전용 한글패치가 나올 때까지 기다려 주세요."
+          ]
+        }
+      ],
+      "dep": { "label": "Steam 빌드", "value": "27519497", "note": "Windows · PC VR" },
+      "notes": {
+        "0.1.0": ["Steam(PCVR)판 · Meta Quest 단독판 지원", "메뉴 · 정비소 · 팩션 워즈 · 전투 화면 · 튜토리얼 자막 번역", "음성과 능력 이름, 일부 버튼은 영어 유지"]
+      },
+      "tips": [
+        "Quest 단독판은 위쪽 <b>Meta Quest</b> 버튼을 눌러 설치합니다.",
+        "한글패치 전에 시작한 캠페인은 무기 · 메카 이름이 영어로 남습니다. <b>새 캠페인</b>을 시작하면 한글로 나옵니다.",
+        "<b>온라인 대전에서는 아직 시험하지 않았습니다.</b> 걱정되면 대전 전에 원본 복구를 해 주세요.",
+        "Steam에서 게임이 업데이트되거나 파일 무결성 검사를 하면 한글패치가 풀릴 수 있습니다."
+      ]
+    },
     "CONVRGENCE-KoreanPatch": {
       "id": "convrgence", "kind": "patch", "order": 30,
       "name": "CONVRGENCE", "sub": "컨버전스",

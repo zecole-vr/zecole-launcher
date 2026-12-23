@@ -15,7 +15,7 @@ namespace Zecole.Launcher.Quest
     /// 작업 폴더·기록 파일(transaction.json, installation.json)·기기 백업 이름이 기존 설치기와 같아서
     /// 기존 설치기로 설치한 기기도 이어서 관리하고, 중단된 작업도 서로 복구할 수 있음.
     /// </summary>
-    internal sealed class QuestEngine
+    internal sealed partial class QuestEngine
     {
         private const long CHUNK = 8 * 1024 * 1024;
         private const long GiB = 1024L * 1024 * 1024;
@@ -545,6 +545,18 @@ namespace Zecole.Launcher.Quest
                             if (block.Length != count || Hash.Bytes(block) != (string)op[6]) throw new PatchError("차분 복원 결과가 다릅니다.");
                             Write(block, block.Length);
                         }
+                        else if (kind == "zdiff")
+                        {
+                            int sl = Convert.ToInt32(op[4]), rl = Convert.ToInt32(op[5]), pl = Convert.ToInt32(op[6]);
+                            var comp = new byte[sl]; src.Seek(Convert.ToInt64(op[3]), SeekOrigin.Begin); ReadExact(src, comp, sl);
+                            var raw = new byte[rl];
+                            using (var ds = new System.IO.Compression.DeflateStream(new MemoryStream(comp), System.IO.Compression.CompressionMode.Decompress)) ReadExact(ds, raw, rl);
+                            var patch = new byte[pl]; payload.Seek(offset, SeekOrigin.Begin); ReadExact(payload, patch, pl);
+                            var z = Zlib.Compress9(Bspatch.Apply(raw, patch));
+                            var block = new byte[z.Length - 6]; Buffer.BlockCopy(z, 2, block, 0, block.Length);   // zlib 머리말·검사값을 떼면 ZIP 이 쓰는 raw deflate
+                            if (block.Length != count || Hash.Bytes(block) != (string)op[7]) throw new PatchError("압축 차분 복원 결과가 다릅니다. 기기는 변경하지 않았습니다.");
+                            Write(block, block.Length);
+                        }
                         else if (kind == "zlib")
                         {
                             // 원본 구간을 zlib 1.2.13 레벨 9로 다시 압축 (원본 폰트는 배포하지 않고 사용자 파일에서 재생성)
@@ -612,9 +624,11 @@ namespace Zecole.Launcher.Quest
             var desired = action == "install" ? _p.S("target_sha256") : src;
             if (!_p.KnownHashes.Contains(current)) throw new PatchError("알 수 없거나 업데이트된 파일입니다. 변경하지 않습니다.");
             PatchObbCheck();
+            ExtraCheck(action);
             EnsurePcOriginal(current, saved);
             if (current == desired)
             {
+                ApplyExtra(action);
                 SaveReceipt(current, saved == src ? backup : null);
                 Say(action == "install" ? "동일한 파일 검증 완료 · 설치 기록을 확인했습니다." : "이미 원본 상태입니다.");
                 return;
@@ -625,6 +639,7 @@ namespace Zecole.Launcher.Quest
                 ? Build(_p, PcOriginal, Path.Combine(Work, "generated", _p.S("target_sha256"), _p.S("main_name")), _say)
                 : PcOriginal;
             if (action == "install") BackupSaves();
+            ApplyExtra(action);   // OBB 보다 먼저: 설치 기록은 둘 다 끝난 뒤에만 남음
             var token = Guid.NewGuid().ToString("N").Substring(0, 12);
             var pending = main + ".zecole-pending-" + token;
             var retired = main + ".zecole-retired-" + token;   // 교체하는 동안만 잠시 보관, 검증 후 삭제

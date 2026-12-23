@@ -250,6 +250,11 @@ namespace Zecole.Launcher.Pc
                     }
                     if (!File.Exists(Path.Combine(stage, "manifest.json"))) throw new PatchError("패치 데이터에 manifest.json 이(가) 없습니다.");
                     break;
+                case "pc-ironrebellion":   // 데이터 전용 묶음(IronRebellion_Steam_v*.zpkg): manifest.json, payload.bin
+                    using (var z = ZipFile.OpenRead(file))
+                        foreach (var need in new[] { "manifest.json", "payload.bin" })
+                            (z.GetEntry(need) ?? throw new PatchError("패치 데이터에 " + need + " 이(가) 없습니다.")).ExtractToFile(Safe(need), true);
+                    break;
                 case "pc-tf2vr":       // GitHub 배포 zip 의 payload 폴더
                     using (var z = ZipFile.OpenRead(file))
                         foreach (var e in z.Entries.Where(e => e.FullName.StartsWith("payload/") && !e.FullName.EndsWith("/")))
