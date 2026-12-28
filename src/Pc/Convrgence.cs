@@ -168,6 +168,23 @@ namespace Zecole.Launcher.Pc
 
         private sealed class AssetEntry { public Dictionary<string, object> F; public string Target, Current, Source, Backup; }
 
+        /// <summary>
+        /// 같은 게임 폴더의 이전 Steam 빌드 백업에서 이 빌드의 원본과 해시가 똑같은 파일을 찾음 (읽기만 함, 없으면 null).
+        /// 작은 게임 업데이트는 바뀐 파일만 새로 받아서, 나머지는 한글판으로 남고 그 원본은 이전 빌드 폴더에만 있음.
+        /// </summary>
+        private string EarlierOriginal(string store, string name, string expected)
+        {
+            var parent = Path.GetDirectoryName(store);
+            if (!Directory.Exists(parent)) return null;
+            foreach (var dir in Directory.GetDirectories(parent).Where(d => Regex.IsMatch(Path.GetFileName(d), "^[0-9]{1,18}$") && !string.Equals(d, store, StringComparison.OrdinalIgnoreCase))
+                                         .OrderByDescending(d => long.Parse(Path.GetFileName(d))))
+            {
+                var p = Safe(dir, "originals/" + name);
+                if (File.Exists(p) && H(p) == expected) return p;
+            }
+            return null;
+        }
+
         /// <summary>steam_patch.inspect: 게임 데이터 20개의 상태와 복구용 원본 위치</summary>
         private (string state, List<AssetEntry> entries) BaseInspect(string root, Dictionary<string, object> m, string store)
         {
@@ -185,6 +202,7 @@ namespace Zecole.Launcher.Pc
                 if (File.Exists(backup)) { if (H(backup) != S(f, "original_sha256")) throw new PatchError("원본 백업 손상: " + name); source = backup; }
                 else if (File.Exists(legacy)) { if (H(legacy) != S(f, "original_sha256")) throw new PatchError("이전 설치판의 백업 손상: " + name); source = legacy; }
                 else if (h == S(f, "original_sha256")) source = t;
+                else if (EarlierOriginal(store, name, S(f, "original_sha256")) is string earlier) source = earlier;
                 else throw new PatchError("복구용 원본 백업이 없습니다: " + name + "\nSteam 무결성 검사로 원본을 복원해 주세요.");
                 list.Add(new AssetEntry { F = f, Target = t, Current = h, Source = source, Backup = backup });
             }
