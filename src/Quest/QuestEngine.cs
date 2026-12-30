@@ -277,7 +277,7 @@ namespace Zecole.Launcher.Quest
             Directory.CreateDirectory(Work);
             var original = Path.Combine(Work, _p.PcOriginalName);
             var generated = Path.Combine(Work, "generated", _p.S("target_sha256"), _p.S("main_name"));
-            long required = (File.Exists(original) ? 0 : _p.SourceBytes) + (install && !File.Exists(generated) ? _p.TargetBytes : 0) + GiB;
+            long required = (File.Exists(original) ? 0 : _p.SourceBytes) + (install && !File.Exists(generated) ? _p.TargetBytes + _p.ApkBytes : 0) + GiB;
             var free = new DriveInfo(Path.GetPathRoot(Path.GetFullPath(Work))).AvailableFreeSpace;
             if (free < required) throw new PatchError($"PC에 최소 {required / (double)GiB:0.0} GiB 여유 공간이 필요합니다.");
             var text = _adb.Shell("df", "-k", "/sdcard").output;
@@ -320,6 +320,36 @@ namespace Zecole.Launcher.Quest
                 File.Move(tmp, local);
             }
             finally { try { if (File.Exists(tmp)) File.Delete(tmp); } catch { } }
+        }
+
+        /// <summary>
+        /// 형식 4: 설치된 게임 APK 를 한글판을 만드는 동안만 PC로 복사. 기기의 APK 는 읽기만 하고, 사본은 만든 뒤 지움.
+        /// </summary>
+        private string PullApk()
+        {
+            var loc = _adb.Shell("pm", "path", _p.S("package")).output.Trim();
+            if (!Regex.IsMatch(loc, @"^package:/data/app/[A-Za-z0-9_.~=/+-]+\.apk$")) throw new PatchError("게임 APK 위치를 확인하지 못했습니다.");
+            var tmp = Path.Combine(Work, "game-apk-" + Guid.NewGuid().ToString("N").Substring(0, 12) + ".tmp");
+            Say("게임 APK에서 필요한 원본 데이터를 읽는 중…");
+            try { _adb.Run(new[] { "pull", loc.Substring(8), tmp }, _adb.BulkTimeout(600)); }
+            catch (PatchError ex) when (ex.Message.StartsWith("ADB 작업 실패"))
+            {
+                Log.Info("게임 APK 복사 실패: " + ex.Message);
+                try { File.Delete(tmp); } catch { }
+                throw new PatchError("Quest의 게임 APK를 PC로 복사하지 못했습니다. Quest 연결을 확인한 뒤 다시 시도해 주세요. 게임 파일은 바꾸지 않았습니다.");
+            }
+            return tmp;
+        }
+
+        /// <summary>한글판 생성. 형식 4 는 게임 APK 사본을 잠시 받아 함께 씀</summary>
+        private string BuildInstall()
+        {
+            var output = Path.Combine(Work, "generated", _p.S("target_sha256"), _p.S("main_name"));
+            if (_p.Format != 4) return Build(_p, PcOriginal, output, _say);
+            foreach (var old in Directory.GetFiles(Work, "game-apk-*.tmp")) try { File.Delete(old); } catch { }   // 중간에 꺼졌을 때 남은 사본
+            string apk = null;
+            try { apk = PullApk(); return Build(_p, PcOriginal, output, _say, apk); }
+            finally { try { if (apk != null) File.Delete(apk); } catch { } }
         }
 
         private static IDisposable Poll(Action tick)
@@ -500,7 +530,7 @@ namespace Zecole.Launcher.Quest
         }
 
         // ───────────── 한글판 생성 (PC) ─────────────
-        public static string Build(QuestPackage p, string source, string output, Action<string, double?> say)
+        public static string Build(QuestPackage p, string source, string output, Action<string, double?> say, string apk = null)
         {
             source = Path.GetFullPath(source); output = Path.GetFullPath(output);
             if (string.Equals(source, output, StringComparison.OrdinalIgnoreCase)) throw new PatchError("원본과 결과 경로는 달라야 합니다.");
@@ -508,6 +538,8 @@ namespace Zecole.Launcher.Quest
             say("원본 게임 데이터 체크섬 확인 중…", null);
             if (new FileInfo(source).Length != p.SourceBytes || Hash.File(source, n => say($"원본 게임 데이터 확인 중 · {n * 100 / p.SourceBytes}%", null)) != p.S("source_sha256"))
                 throw new PatchError($"지원하는 Quest {p.S("version_name")} / 빌드 {p.M["version_code"]} 원본이 아닙니다. 수정하거나 설치하지 않았습니다.");
+            if (p.Format == 4 && (apk == null || !File.Exists(apk) || new FileInfo(apk).Length != p.ApkBytes || Hash.File(apk) != p.S("source_apk_sha256")))
+                throw new PatchError("게임 APK가 검증된 버전과 다릅니다. 수정하거나 설치하지 않았습니다.");
             if (File.Exists(output))
             {
                 say("이전에 만든 한글판 파일 확인 중…", null);
@@ -522,6 +554,7 @@ namespace Zecole.Launcher.Quest
                 using (var sha = System.Security.Cryptography.SHA256.Create())
                 using (var src = new FileStream(source, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 20))
                 using (var payload = new FileStream(p.PayloadPath, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 20))
+                using (var game = p.Format == 4 ? new FileStream(apk, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 20) : null)
                 using (var dst = new FileStream(tmp, FileMode.CreateNew, FileAccess.Write, FileShare.None, 1 << 20))
                 {
                     long written = 0, lastNotice = 0;
@@ -584,7 +617,7 @@ namespace Zecole.Launcher.Quest
                         }
                         else
                         {
-                            var f = kind == "copy" ? src : payload;
+                            var f = kind == "copy" ? src : kind == "apk" ? game : payload;
                             f.Seek(offset, SeekOrigin.Begin);
                             while (count > 0)
                             {
@@ -636,7 +669,7 @@ namespace Zecole.Launcher.Quest
             SpaceCheck(action == "install");
             // 보낼 파일: 설치 = PC 원본으로 만든 한글판, 복구 = PC 원본
             string output = action == "install"
-                ? Build(_p, PcOriginal, Path.Combine(Work, "generated", _p.S("target_sha256"), _p.S("main_name")), _say)
+                ? BuildInstall()
                 : PcOriginal;
             if (action == "install") BackupSaves();
             ApplyExtra(action);   // OBB 보다 먼저: 설치 기록은 둘 다 끝난 뒤에만 남음

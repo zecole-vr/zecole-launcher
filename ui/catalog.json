@@ -108,6 +108,50 @@
         "게임이 업데이트되면 해당 빌드용 새 패치가 나올 때까지 기다려 주세요."
       ]
     },
+    "DrakkenRidge_KoreanPatch": {
+      "id": "drakkenridge",
+      "kind": "patch",
+      "order": 25,
+      "name": "DrakkenRidge",
+      "sub": "드라켄 릿지",
+      "platforms": [
+        "quest"
+      ],
+      "store": "Meta Quest Store",
+      "video": "6ZnoS9WZ-Hs",
+      "install": {
+        "mode": "engine",
+        "engine": "quest-recipe-v4",
+        "storage": "DrakkenRidge/Quest",
+        "asset": "^DrakkenRidge_Quest_v[\\d.]+\\.zpkg$"
+      },
+      "stateDir": "DrakkenRidge",
+      "detect": [
+        {
+          "path": "DrakkenRidge/Quest/*/*/installation.json",
+          "version": "patch_version",
+          "state": "state",
+          "ok": "installed"
+        }
+      ],
+      "dep": {
+        "label": "게임 버전",
+        "value": "9.9",
+        "note": "빌드 96 · Quest 3 / 3S"
+      },
+      "notes": {
+        "0.1.0": [
+          "메뉴 · 설정 · 자막 · 퀘스트 · 도움말 한글 번역",
+          "지도 · 레시피 포스터 · 안내판 그림 번역",
+          "도트 글꼴 Neo둥근모 Pro 적용"
+        ]
+      },
+      "tips": [
+        "설치 전에 게임을 <b>완전히 종료</b>하세요. 세이브는 설치할 때 이 PC에 한 번 더 백업합니다.",
+        "한글패치 전에 받은 퀘스트는 최근 퀘스트 목록에 영어 제목으로 남을 수 있습니다.",
+        "게임이 업데이트되면 한글패치가 원본으로 돌아갑니다. 그 버전용 한글패치가 나올 때까지 기다려 주세요."
+      ]
+    },
     "IronRebellion-KoreanPatch": {
       "id": "ironrebellion", "kind": "patch", "order": 27,
       "name": "Iron Rebellion", "sub": "아이언 리벨리온",

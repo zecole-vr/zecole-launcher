@@ -34,7 +34,8 @@ namespace Zecole.Launcher
                 result["ops"] = pkg.Ops.Count;
                 var output = Path.Combine(work, "out", pkg.S("main_name"));
                 if (File.Exists(output)) File.Delete(output);
-                Quest.QuestEngine.Build(pkg, source, output, (m, p) => log.AppendLine(m));
+                // 형식 4: 여섯 번째 인자로 원본 게임 APK 를 줌
+                Quest.QuestEngine.Build(pkg, source, output, (m, p) => log.AppendLine(m), pkg.Format == 4 && args.Length > 5 ? args[5] : null);
                 result["outputSha256"] = Quest.Hash.File(output);
                 result["expectedSha256"] = pkg.S("target_sha256");
                 result["match"] = (string)result["outputSha256"] == pkg.S("target_sha256");

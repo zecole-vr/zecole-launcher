@@ -13,6 +13,7 @@ namespace Zecole.Launcher.Quest
     /// Quest 한글패치 데이터 (format 2): manifest.json + data/recipe.json + data/payload.bin
     ///
     /// 형식 3 = 형식 2 + 압축된 항목 차분(zdiff) + 추가 파일 하나(manifest extra, recipe extra)
+    /// 형식 4 = 형식 2 + 설치된 게임 APK 에서 그대로 복사하는 구간(apk). 원본 자산을 배포 파일에 담지 않기 위함 (DrakkenRidge)
     /// 얻는 방법
     ///  1) 릴리스에 *.zpkg (위 세 파일을 담은 zip) 가 있으면 그것을 받음 (가벼움)
     ///  2) 없으면 기존 설치기 EXE 를 받아 그 안의 bundle/ 에서 세 파일만 꺼냄 (기존 릴리스 그대로 지원)
@@ -42,6 +43,8 @@ namespace Zecole.Launcher.Quest
         public bool Legacy => Format == 1 && !M.ContainsKey("backup_suffix");
         /// <summary>PC 원본 백업 파일 이름 (기존 설치기와 같게)</summary>
         public string PcOriginalName => Legacy ? Path.Combine("originals", S("main_name")) : Format != 2 ? "original.obb" : "original.hdog";
+        /// <summary>형식 4: 한글판을 만들 때 함께 읽는 게임 APK 크기 (다른 형식은 0)</summary>
+        public long ApkBytes => Format == 4 ? L("source_apk_bytes") : 0;
         public long L(string k) => Convert.ToInt64(M[k]);
         public string ObbDir => "/sdcard/Android/obb/" + S("package");
         public string Main => ObbDir + "/" + S("main_name");
@@ -72,7 +75,7 @@ namespace Zecole.Launcher.Quest
             var mPath = Path.Combine(dir, "manifest.json");
             var m = Bridge.Json.DeserializeObject(File.ReadAllText(mPath, Encoding.UTF8)) as Dictionary<string, object>;
             int format = m == null ? 0 : Convert.ToInt32(m["format"]);
-            if (format < 1 || format > 3) throw new PatchError("지원하지 않는 배포 형식입니다. 런처를 최신 버전으로 업데이트해 주세요.");
+            if (format < 1 || format > 4) throw new PatchError("지원하지 않는 배포 형식입니다. 런처를 최신 버전으로 업데이트해 주세요.");
             // 기기 경로에 쓰이는 이름은 단순한 파일 이름만 허용
             foreach (var k in new[] { "package", "main_name", "patch_name" })
                 if (m.TryGetValue(k, out var nv) && nv != null && !Regex.IsMatch(nv as string ?? "", @"^[A-Za-z0-9_][A-Za-z0-9_.-]*$"))
@@ -88,6 +91,9 @@ namespace Zecole.Launcher.Quest
             long sourceBytes = Convert.ToInt64(m[format == 1 ? "main_bytes" : "source_bytes"]), targetBytes = Convert.ToInt64(m[format == 1 ? "main_bytes" : "target_bytes"]);
             long payloadSize = new FileInfo(Path.Combine(dir, "data", "payload.bin")).Length;
             const long CHUNK = 8 * 1024 * 1024;
+            long apkBytes = format == 4 && m.TryGetValue("source_apk_bytes", out var ab) ? Convert.ToInt64(ab) : 0;
+            if (format == 4 && (apkBytes <= 0 || !Regex.IsMatch(m.TryGetValue("source_apk_sha256", out var ah) ? ah as string ?? "" : "", "^[a-f0-9]{64}$")))
+                throw new PatchError("배포 정보에 게임 APK 정보가 없습니다.");
             long total = 0;
             foreach (var op in ops)
             {
@@ -115,6 +121,7 @@ namespace Zecole.Launcher.Quest
                 if (offset < 0 || length <= 0) throw new PatchError("잘못된 변환 범위입니다.");
                 if (kind == "copy" && op.Length == 3) { if (offset + length > sourceBytes) throw new PatchError("원본 범위를 벗어났습니다."); }
                 else if (kind == "data" && op.Length == 3) { if (offset + length > payloadSize) throw new PatchError("패치 범위를 벗어났습니다."); }
+                else if (kind == "apk" && format == 4 && op.Length == 3) { if (offset > apkBytes || length > apkBytes - offset) throw new PatchError("게임 APK 범위를 벗어났습니다."); }
                 else if (kind == "bsdiff" && op.Length == 7)
                 {
                     long oldOff = N(op[3]), oldLen = N(op[4]), patchLen = N(op[5]);
