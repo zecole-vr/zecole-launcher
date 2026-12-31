@@ -319,7 +319,8 @@ namespace Zecole.Launcher.Pc
     // ═════════════════════════ Gunman Contracts (gzip-xor-v1) ═════════════════════════
     internal sealed class XorGzPatch : FilePatch
     {
-        private static readonly string[] Allowed = { "level0", "level1", "level2", "level3", "level4", "level5", "resources.assets", "sharedassets0.assets", "sharedassets1.assets", "sharedassets2.assets", "sharedassets3.assets", "sharedassets4.assets", "il2cpp_data/Metadata/global-metadata.dat" };
+        // 유니티 맵·자산 파일과 메타데이터만 허용. 게임에 맵이 추가돼도(level6, sharedassets6 …) 런처를 고치지 않도록 이름 규칙으로 검사.
+        private static readonly Regex Allowed = new Regex(@"^(level[0-9]{1,2}|sharedassets[0-9]{1,2}\.assets|resources\.assets|il2cpp_data/Metadata/global-metadata\.dat)\z");
         private Dictionary<string, object> M => Json(Path.Combine(Pkg, "manifest.json"));
         protected override string DataDir => Path.Combine(Root, "GunmanContracts_Data");
         private string Ver => Regex.IsMatch(Str(M, "version") ?? "", @"^v\.?[0-9.]+$") ? Str(M, "version") : throw new PatchError("패치 버전 정보가 올바르지 않습니다.");
@@ -335,7 +336,7 @@ namespace Zecole.Launcher.Pc
             return ((object[])m["files"]).Cast<Dictionary<string, object>>().Select(f =>
             {
                 var name = Str(f, "name");
-                if (!Allowed.Contains(name)) throw new PatchError("잘못된 파일 목록입니다.");
+                if (name == null || !Allowed.IsMatch(name)) throw new PatchError("잘못된 파일 목록입니다.");
                 if (!Regex.IsMatch(Str(f, "originalBackup") ?? "", @"^KoreanPatchBackup-[a-zA-Z0-9.-]+$")) throw new PatchError("잘못된 백업 경로입니다.");
                 return new Entry
                 {

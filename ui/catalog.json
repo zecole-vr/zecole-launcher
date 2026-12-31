@@ -264,8 +264,9 @@
       "platforms": ["pcvr"], "store": "Steam", "steamAppId": "2421750",
       "install": { "mode": "engine", "engine": "pc-gunman", "asset": "^GunmanContracts-KoreanPatch-v\\.[\\d.]+\\.zip$" },
       "stateDir": "GunmanContracts",
-      "dep": { "label": "게임 버전", "value": "0.3.1.1", "note": "Steam 빌드 25666351 대응" },
+      "dep": { "label": "게임 버전", "value": "0.4.0.5", "note": "Steam 빌드 27776121 대응" },
       "notes": {
+        "1.1.0": ["게임 0.4.0.5 대응", "새 의뢰 '나이트클럽' 대사·목표·고정 문구 번역", "런처 1.1.11 이상에서 설치"],
         "1.0.2": ["게임 0.3.1.1 대응", "번역표 1,380개 항목 반영", "저장 경고 · 제작진 화면 등 UI 60곳 보완"],
         "1.0.1": ["게임 0.3.1.0 대응", "VR 잡기 · 그래픽 설정 번역"],
         "1.0.0": ["나눔고딕 교체판 첫 공개"]
