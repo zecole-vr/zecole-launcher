@@ -221,6 +221,31 @@ namespace Zecole.Launcher.Pc
         protected abstract List<Entry> Entries();
         protected abstract void BuildPatched(Entry e, string source, string output);
         protected virtual string LegacyBase(Entry e) => null;
+
+        /// <summary>
+        /// 위치 차분(gzip): [원본 위치 int64][길이 int32] 반복. 위치가 -1 이면 뒤따르는 새 데이터를, 아니면 원본의 그 위치를 복사.
+        /// 앞부분이 늘어 뒤가 밀린 파일도 바뀐 내용만 담을 수 있음.
+        /// </summary>
+        protected static void ApplyOffsetDelta(string source, string payload, string output, long maxLength)
+        {
+            using (var input = File.OpenRead(source))
+            using (var gz = new GZipStream(File.OpenRead(payload), CompressionMode.Decompress))
+            using (var r = new BinaryReader(gz))
+            using (var w = File.Create(output))
+            {
+                var buffer = new byte[65536]; long done = 0;
+                while (true)
+                {
+                    int first = gz.ReadByte(); if (first < 0) break;
+                    var off = new byte[8]; off[0] = (byte)first; for (int i = 1; i < 8; i++) off[i] = r.ReadByte();
+                    long offset = BitConverter.ToInt64(off, 0); int count = r.ReadInt32();
+                    if (count < 0 || offset < -1 || (offset >= 0 && offset > input.Length - count)) throw new PatchError("차분 데이터가 올바르지 않습니다.");
+                    done += count; if (done > maxLength) throw new PatchError("차분 길이가 올바르지 않습니다.");
+                    Stream read = offset < 0 ? (Stream)gz : input; if (offset >= 0) input.Position = offset;
+                    while (count > 0) { int n = read.Read(buffer, 0, Math.Min(count, buffer.Length)); if (n == 0) throw new PatchError("차분 데이터가 중간에 끝났습니다."); w.Write(buffer, 0, n); count -= n; }
+                }
+            }
+        }
         protected abstract string Done(string action);
 
         public override string WriteDir => DataDir;
@@ -316,7 +341,7 @@ namespace Zecole.Launcher.Pc
         }
     }
 
-    // ═════════════════════════ Gunman Contracts (gzip-xor-v1) ═════════════════════════
+    // ═════════════════════════ Gunman Contracts (gzip-xor-v1 · gzip-offset-v1) ═════════════════════════
     internal sealed class XorGzPatch : FilePatch
     {
         // 유니티 맵·자산 파일과 메타데이터만 허용. 게임에 맵이 추가돼도(level6, sharedassets6 …) 런처를 고치지 않도록 이름 규칙으로 검사.
@@ -324,7 +349,16 @@ namespace Zecole.Launcher.Pc
         private Dictionary<string, object> M => Json(Path.Combine(Pkg, "manifest.json"));
         protected override string DataDir => Path.Combine(Root, "GunmanContracts_Data");
         private string Ver => Regex.IsMatch(Str(M, "version") ?? "", @"^v\.?[0-9.]+$") ? Str(M, "version") : throw new PatchError("패치 버전 정보가 올바르지 않습니다.");
-        protected override string BackupDir => Path.Combine(DataDir, "KoreanPatchBackup-" + Ver, "original");
+        // backupFolder: 같은 게임 빌드의 이전 한글패치가 만든 원본 백업을 그대로 이어 쓸 때 지정 (v.2.0.0 → v.1.1.0 폴더)
+        protected override string BackupDir
+        {
+            get
+            {
+                var b = Str(M, "backupFolder") ?? "KoreanPatchBackup-" + Ver;
+                if (!Regex.IsMatch(b, @"^KoreanPatchBackup-v\.?[0-9.]*[0-9]\z")) throw new PatchError("잘못된 백업 경로입니다.");
+                return Path.Combine(DataDir, b, "original");
+            }
+        }
         public override string[] Processes => new[] { "GunmanContracts" };
         public override bool LooksLikeGame(string root) => Directory.Exists(Path.Combine(root, "GunmanContracts_Data"));
         public override string PackageVersion => Regex.Replace(Str(M, "version") ?? "", @"^v\.?", "");
@@ -332,7 +366,8 @@ namespace Zecole.Launcher.Pc
         protected override List<Entry> Entries()
         {
             var m = M;
-            if (Str(m, "format") != "gzip-xor-v1") throw new PatchError("지원하지 않는 패치 형식입니다.");
+            var format = Str(m, "format");   // gzip-xor-v1: v.1.x, gzip-offset-v1: v.2.0.0 부터(용량 약 1.2GB → 17MB)
+            if (format != "gzip-xor-v1" && format != "gzip-offset-v1") throw new PatchError("지원하지 않는 패치 형식입니다.");
             return ((object[])m["files"]).Cast<Dictionary<string, object>>().Select(f =>
             {
                 var name = Str(f, "name");
@@ -341,7 +376,7 @@ namespace Zecole.Launcher.Pc
                 return new Entry
                 {
                     Name = name, Target = Inside(DataDir, name), Original = Str(f, "original_sha256"), Patched = Str(f, "patched_sha256"),
-                    Payload = Inside(Path.Combine(Pkg, "data"), name + ".xor.gz"), PayloadHash = Str(f, "payload_sha256"),
+                    Payload = Inside(Path.Combine(Pkg, "data"), name + (format == "gzip-xor-v1" ? ".xor.gz" : ".delta.gz")), PayloadHash = Str(f, "payload_sha256"),
                     Length = Convert.ToInt64(f["length"]), Known = new HashSet<string>(((object[])f["known_hashes"]).Cast<string>()),
                 };
             }).ToList();
@@ -356,6 +391,12 @@ namespace Zecole.Launcher.Pc
 
         protected override void BuildPatched(Entry e, string source, string output)
         {
+            if (Str(M, "format") == "gzip-offset-v1")
+            {
+                ApplyOffsetDelta(source, e.Payload, output, e.Length);
+                if (new FileInfo(output).Length != e.Length) throw new PatchError("결과 파일 길이가 올바르지 않습니다.");
+                return;
+            }
             using (var a = File.OpenRead(source))
             using (var g = new GZipStream(File.OpenRead(e.Payload), CompressionMode.Decompress))
             using (var w = File.Create(output))
@@ -418,22 +459,7 @@ namespace Zecole.Launcher.Pc
 
         protected override void BuildPatched(Entry e, string source, string output)
         {
-            using (var input = File.OpenRead(source))
-            using (var gz = new GZipStream(File.OpenRead(e.Payload), CompressionMode.Decompress))
-            using (var r = new BinaryReader(gz))
-            using (var w = File.Create(output))
-            {
-                var buffer = new byte[65536];
-                while (true)
-                {
-                    int first = gz.ReadByte(); if (first < 0) break;
-                    var off = new byte[8]; off[0] = (byte)first; for (int i = 1; i < 8; i++) off[i] = r.ReadByte();
-                    long offset = BitConverter.ToInt64(off, 0); int count = r.ReadInt32();
-                    if (count < 0 || offset < -1 || (offset >= 0 && offset > input.Length - count)) throw new PatchError("차분 데이터가 올바르지 않습니다.");
-                    Stream read = offset < 0 ? (Stream)gz : input; if (offset >= 0) input.Position = offset;
-                    while (count > 0) { int n = read.Read(buffer, 0, Math.Min(count, buffer.Length)); if (n == 0) throw new PatchError("차분 데이터가 중간에 끝났습니다."); w.Write(buffer, 0, n); count -= n; }
-                }
-            }
+            ApplyOffsetDelta(source, e.Payload, output, long.MaxValue);
         }
 
         protected override string Done(string action) => action == "install" ? $"한국어 패치 v{PackageVersion} 적용 및 검증이 완료되었습니다." : "원본 복원이 완료되었습니다.";
