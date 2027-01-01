@@ -138,6 +138,11 @@ namespace Zecole.Launcher
                         iron.FailAfter = ik.Success && ik.Groups[1].Value == "fail" ? int.Parse(ik.Groups[2].Value) : 0;
                         iron.InterruptAfter = ik.Success && ik.Groups[1].Value == "kill" ? int.Parse(ik.Groups[2].Value) : 0;
                     }
+                    if (eng is Pc.BattleGroupLoader bg)
+                    {
+                        var bk = System.Text.RegularExpressions.Regex.Match(step, "@fail([0-9]+)$");
+                        bg.FailAfter = bk.Success ? int.Parse(bk.Groups[1].Value) : 0;
+                    }
                     // 동작@failN = N번째 파일 적용 뒤 실패, 동작@killN = N번째 파일 적용 뒤 강제 종료(86) — CONVRGENCE 시험용
                     var action = step.Split('@')[0];
                     if (conv != null)

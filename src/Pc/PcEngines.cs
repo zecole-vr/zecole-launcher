@@ -88,7 +88,7 @@ namespace Zecole.Launcher.Pc
             {
                 case "pc-aft-steam": p = new AftSteam(); break;
                 case "pc-gunman": p = new XorGzPatch(); break;
-                case "pc-bg2": p = new OffsetDeltaPatch(); break;
+                case "pc-bg2": p = BattleGroupLoader.IsPackage(pkg) ? (PcPatch)new BattleGroupLoader() : new OffsetDeltaPatch(); break;   // 2.0.0부터 새 방식
                 case "pc-tf2vr": p = new Tf2Vr(); break;
                 case "pc-convrgence": p = new ConvrgenceSteam(); break;
                 case "pc-ironrebellion": p = new IronRebellionSteam(); break;
