@@ -283,6 +283,14 @@ h1.h1-lead{font-size:24px;line-height:1.3;margin:4px 0 3px}
 .dn b{display:block;font-size:14px} .dn span{font-size:12px;color:var(--muted)}
 .dn .arr{margin-left:auto;color:var(--faint)}
 .dn-ic{width:36px;height:36px;border-radius:9px;display:grid;place-items:center;font-weight:900;font-size:13px;flex:none}
+/* 런처 새 버전 팝업 */
+.upd-ic{width:54px;height:54px;border-radius:16px;display:grid;place-items:center;margin-bottom:14px;background:var(--accent-soft);color:var(--accent)}
+.upd-ver{display:flex;align-items:center;gap:12px;margin:0 0 16px;padding:12px 16px;border-radius:12px;background:var(--surface-2);font-size:14px;color:var(--text-2)}
+.upd-ver b{font-size:19px;font-weight:800;color:var(--accent)}
+.upd-notes{margin:0 0 18px;padding-left:18px;color:var(--text-2);font-size:13.5px;line-height:1.65}
+.upd-notes li+li{margin-top:4px}
+.upd-bar{height:8px;border-radius:999px;background:var(--surface-3);overflow:hidden;margin:4px 0 6px}
+.upd-bar i{display:block;height:100%;width:0;background:var(--accent);transition:width .25s linear}
 .mfoot{display:flex;justify-content:flex-end;gap:8px;margin-top:14px}
 .ghost-btn{height:36px;padding:0 14px;border-radius:9px;color:var(--text-2);font-weight:600;font-size:13px}
 .ghost-btn:hover{background:var(--surface-2);color:var(--text)}
@@ -598,7 +606,10 @@ function toast(msg, kind) {
   void t.offsetWidth; t.classList.add("on"); clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove("on"), 2800);
 }
 function showModal(html, wide) { const m = $("#modal"); m.className = "modal" + (wide ? " wide" : ""); m.innerHTML = html; $("#scrim").classList.add("on"); }
-function hideModal() { $("#scrim").classList.remove("on"); }
+function hideModal() {
+  if (S.updating) return;   // 런처를 받는 중에는 닫지 않음 (곧 새 버전으로 다시 열림)
+  $("#scrim").classList.remove("on");
+}
 
 function renderTitle() {
   // 지금 쓰는 런처 버전 (제목줄·왼쪽 아래)
@@ -611,7 +622,7 @@ function renderTitle() {
     : S.sync === "stale" ? `<span class="dot warn"></span>잠시 후 다시 확인 · 마지막 정보 표시`
     : `<span class="dot off"></span>오프라인 · 기본 정보 표시`;
   setHtml(el, S.sync === "checking" ? label : `<button class="tb-sync" onclick="syncNow()" title="새 한글패치·런처 업데이트를 지금 다시 확인">${label}<span class="tb-now">지금 확인</span></button>`);
-  setHtml($("#updPill"), S.update ? `<button class="tb-pill" onclick="applyUpdate()">${ICON.down.replace(/18/g, "13")}런처 ${esc(S.update.version)} 업데이트</button>` : "");
+  setHtml($("#updPill"), S.update ? `<button class="tb-pill" onclick="showUpdate()">${ICON.down.replace(/18/g, "13")}런처 ${esc(S.update.version)} 업데이트</button>` : "");
 }
 
 function sideItem(g) {
@@ -946,7 +957,12 @@ function morph(cur, next) {
    ══════════════════════════════════════════════════════════════ */
 on("install-progress", d => { if (S.busy && S.busy.id === d.id) { const phase = S.busy.phase; Object.assign(S.busy, d); if (busyHere(byId(S.view) || {})) patchDetail(); if (phase !== d.phase) renderSide(); } });
 on("open-hint", d => openHint(d.hint));
-on("update-progress", d => { $("#updPill").innerHTML = `<span class="tb-pill">런처 받는 중 ${d.total > 0 ? Math.floor(d.done / d.total * 100) + "%" : ""}</span>`; });
+on("update-progress", d => {
+  const pct = d.total > 0 ? Math.floor(d.done / d.total * 100) : 0;
+  const bar = $("#updBar"), txt = $("#updTxt");
+  if (bar) bar.style.width = pct + "%";
+  if (txt) txt.textContent = pct >= 100 ? "받은 파일을 확인하고 다시 여는 중…" : `새 버전을 받는 중… ${pct}%`;
+  $("#updPill").innerHTML = `<span class="tb-pill">런처 받는 중 ${d.total > 0 ? Math.floor(d.done / d.total * 100) + "%" : ""}</span>`; });
 
 async function install(id) {
   const g = byId(id);
@@ -1373,7 +1389,8 @@ async function syncNow() {
   } finally { FORCE = false; }
   render(); renderTitle();
   const ups = ITEMS.filter(g => stat(g).key === "update").length;
-  toast(S.sync === "offline" ? "인터넷에 연결되지 않아 확인하지 못했어요." : ups || S.update ? "새 업데이트를 찾았어요." : "모두 최신 버전이에요.");
+  if (S.update) return showUpdate();
+  toast(S.sync === "offline" ? "인터넷에 연결되지 않아 확인하지 못했어요." : ups ? "새 업데이트를 찾았어요." : "모두 최신 버전이에요.");
 }
 
 async function checkLauncherUpdate() {
@@ -1382,12 +1399,37 @@ async function checkLauncherUpdate() {
   const v = cleanV(rel.tag_name);
   if (cmpV(v, S.info.version || "0") <= 0) return;
   const a = (rel.assets || []).find(x => /^ZECOLE_Launcher.*\.exe$/i.test(x.name));
-  if (a) { S.update = { version: v, url: a.browser_download_url, digest: a.digest }; renderTitle(); }
+  if (a) {
+    S.update = { version: v, url: a.browser_download_url, digest: a.digest, notes: bullets(rel.body) };
+    renderTitle(); maybeShowUpdate();
+  }
+}
+/* 새 버전 팝업: 한 번 켠 동안 같은 버전은 한 번만 자동으로 띄운다('나중에'를 눌러도 오른쪽 위 버튼은 남음).
+   설치 중이거나 다른 팝업이 떠 있으면 미뤘다가 1분 주기 확인 때 다시 본다. */
+let updShown = "";
+function maybeShowUpdate() {
+  if (!S.update || S.updating || updShown === S.update.version) return;
+  if (S.busy || S.qbusy || $("#scrim").classList.contains("on")) return;
+  showUpdate();
+}
+function showUpdate() {
+  const u = S.update; if (!u || S.updating) return;
+  updShown = u.version;
+  showModal(`<div class="upd-ic">${ICON.down.replace(/18/g, "28")}</div>
+    <h2>런처 새 버전이 나왔어요</h2>
+    <p>업데이트하면 런처가 잠깐 닫혔다가 새 버전으로 다시 열립니다.</p>
+    <div class="upd-ver"><span>지금 v${esc(S.info.version)}</span><span>→</span><b>v${esc(u.version)}</b></div>
+    ${u.notes?.length ? `<ul class="upd-notes">${u.notes.slice(0, 3).map(n => `<li>${esc(n)}</li>`).join("")}</ul>` : ""}
+    <div id="updFoot" class="mfoot"><button class="ghost-btn" onclick="hideModal()">나중에</button><button class="mini acc" style="height:40px;padding:0 20px;font-size:14px" onclick="applyUpdate()">지금 업데이트</button></div>`);
 }
 async function applyUpdate() {
-  if (S.busy) return toast("설치가 끝난 뒤 업데이트할 수 있어요.", "err");
+  if (S.updating) return;
+  if (S.busy || S.qbusy) return toast("설치가 끝난 뒤 업데이트할 수 있어요.", "err");
+  S.updating = true;
+  const f = $("#updFoot");
+  if (f) f.outerHTML = `<div class="upd-bar"><i id="updBar"></i></div><p id="updTxt" style="margin:0">새 버전을 받는 중…</p>`;
   try { await host("update.apply", { url: S.update.url, digest: S.update.digest }); }
-  catch (e) { toast(e.message, "err"); renderTitle(); }
+  catch (e) { S.updating = false; $("#updPill")._html = null; renderTitle(); showUpdate(); toast(e.message || "업데이트를 받지 못했어요. 잠시 후 다시 해 주세요.", "err"); }
 }
 
 /* 제목 줄 끌어서 창 이동 */
@@ -1434,7 +1476,8 @@ addEventListener("keydown", e => { if (e.key === "Escape") { if ($("#scrim").cla
   host("youtube.feed", { channelId: C.youtube.channelId }).then(v => { VIDEOS = v || []; render(); }).catch(() => { });
   loadStoreNew();
   checkLauncherUpdate();
-  setInterval(async () => { if (!S.busy) { await refreshStatus(); render(); } }, 60000);
+  setInterval(async () => { if (!S.busy) { await refreshStatus(); render(); maybeShowUpdate(); } }, 60000);
+  setInterval(() => { if (!S.updating) checkLauncherUpdate(); }, 1800000);   // 켜 둔 동안 나온 새 버전도 30분마다 확인
 })();
 </script>
 </body>
